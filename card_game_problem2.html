@@ -1,0 +1,1990 @@
+# -*- coding: utf-8 -*-
+"""
+Created on Thu Dec  3 13:18:25 2026
+
+@author: a0544
+"""
+
+# -*- coding: utf-8 -*-
+"""
+Created on Wed Oct 28 20:49:47 2026
+
+@author: a0544
+"""
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>証明問題2</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- PyScript CDN -->
+    <link rel="stylesheet" href="https://pyscript.net/releases/2024.1.1/core.css">
+    <script type="module" src="https://pyscript.net/releases/2024.1.1/core.js"></script>
+    <style>
+        /* キャンバス上のタッチ操作で画面がスクロールするのを防ぐ */
+        #draw-canvas {
+            touch-action: none;
+        }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-100 font-sans min-h-screen flex flex-col justify-between p-4 select-none">
+
+    <!-- ヘッダー -->
+    <header class="text-center mb-2">
+        <h1 class="text-2xl font-bold tracking-wider text-amber-400">証明問題2</h1>
+        <p class="text-xs text-slate-400">カードを上のゲーム画面にドラッグ＆ドロップしてロジックを進めよう！</p>
+    </header>
+
+    <!-- メインレイアウト (上部: ゲーム画面, 右側: ログ) -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 flex-grow mb-4">
+        
+        <!-- 左上：ゲーム画面 & 落書きエリア (2カラム分) -->
+        <div class="md:col-span-2 bg-slate-800 border-2 border-dashed border-slate-600 rounded-xl p-4 flex flex-col items-center justify-between relative shadow-lg" id="drop-zone">
+            
+            <div class="w-full flex justify-between items-center mb-2 z-10">
+                <span class="text-sm font-semibold text-slate-300">⚔️ バトルエリア / 証明問題</span>
+                <!-- お絵描きツールバー -->
+                <div class="flex gap-1.5 bg-slate-900/80 p-1 rounded-lg border border-slate-700">
+                    <button id="btn-pen" onclick="setTool('pen')" class="px-2.5 py-1 text-xs bg-amber-600 rounded text-white font-bold transition">ペン</button>
+                    <button id="btn-eraser" onclick="setTool('eraser')" class="px-2.5 py-1 text-xs bg-slate-700 hover:bg-slate-600 rounded text-white transition">消しゴム</button>
+                    <button onclick="clearCanvas()" class="px-2.5 py-1 text-xs bg-red-700 hover:bg-red-600 rounded text-white transition">全消し</button>
+                </div>
+            </div>
+
+            <!-- 問題画像と落書き用キャンバスを重ねるコンテナ -->
+            <div class="relative w-full flex-grow flex items-center justify-center my-2 bg-slate-950/50 rounded-lg overflow-hidden border border-slate-700">
+                <!-- 図形証明問題の画像 (srcを変更してください) -->
+                <img id="problem-image" 
+                     src="question2.png" 
+                     alt="証明問題の図形" 
+                     class="max-h-56 w-auto object-contain pointer-events-none"
+                     onerror="this.src='https://placehold.co/400x220/1e293b/ef4444?text=question.png+not+found'">
+                
+                <!-- 落書き用キャンバス (画像の上に重ねる) -->
+                <canvas id="draw-canvas" class="absolute inset-0 w-full h-full cursor-crosshair"></canvas>
+            </div>
+
+            <!-- ドロップ案内のテキスト -->
+            <div class="text-center z-10">
+                <p id="drop-instruction" class="text-sm text-amber-300 font-medium animate-pulse">👇 下の手札からカードをここにドラッグ＆ドロップ！</p>
+                <div class="flex justify-center gap-6 mt-2 text-xs text-slate-300">
+                    <span id="player-hp">❤️ HP: 100</span>
+                    <span id="enemy-hp">🛡️ 敵HP: 100</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- 右側：ログ画面 -->
+        <div class="bg-slate-800 border border-slate-700 rounded-xl p-4 flex flex-col shadow-lg">
+             <h2 class="text-sm font-semibold text-slate-300 mb-2 border-b border-slate-700 pb-1">📜 バトルログ</h2>
+    
+             <!-- ★ touch-action: pan-y を追加して、縦方向のタッチスライドを最適化 -->
+             <div id="log-container" class="flex-grow overflow-y-auto space-y-2 text-xs text-slate-300 pr-1 max-h-60 md:max-h-[350px]" style="touch-action: pan-y;">
+                 <div class="p-2 bg-slate-900 rounded border-l-2 border-amber-500">ゲームが開始されました。カードを使って証明を進めよう！</div>
+             </div>
+        </div>
+
+    </div>
+
+    <!-- 下部：手札エリア (スライド可能) -->
+    <div class="bg-slate-800 border border-slate-700 rounded-xl p-3 shadow-lg">
+        <h2 class="text-xs font-semibold text-slate-400 mb-2">🃏 手札 (左右にスクロール可能)</h2>
+        <div id="hand-container" class="flex gap-3 overflow-x-auto pb-2 pt-1 px-1 scrollbar-thin scrollbar-thumb-slate-600">
+            <!-- Pythonから動的にカードが生成されます -->
+        </div>
+    </div>
+
+    <!-- PyScript Pythonロジック -->
+    <script type="py" config='{"packages": ["numpy"]}'>
+        import js
+        from pyodide.ffi import create_proxy
+
+        # --------------------------------------------------------------------------
+        # 【ゲームロジック記述エリア】
+        # --------------------------------------------------------------------------
+        import numpy as np
+        
+        import math
+        from collections import deque
+        #すべての角が180度以下の簡易プログラム
+
+        class Point:
+            def __init__(self,x,y,name):
+                self.x = x
+                self.y = y
+                self.name = name
+                
+        class Angle:
+            def __init__(self,vertexpoint,auxiliarypoint1,auxiliarypoint2,name):
+                self.vertexpoint = vertexpoint
+                self.auxiliarypoint1 = auxiliarypoint1
+                self.auxiliarypoint2 = auxiliarypoint2
+                self.name = name
+                self.value = 0
+                
+            def set_value(self,value):
+                self.value = value
+                
+        class Segment:
+            def __init__(self,point1,point2,name):
+                self.point1 = point1
+                self.point2 = point2
+                self.name = name
+                
+            def set_value(self,value):
+                self.value = value
+                
+                
+        class Line:
+            def __init__(self,points,name):
+                self.points = points
+                self.name = name
+                
+        class Circle:
+            def __init__(self,center,points,name):
+                self.center = center
+                self.points = points
+                self.name = name
+                
+            def set_radius(self,value):
+                self.value = value
+                
+        class Triangle:
+            def __init__(self,segment1,segment2,segment3,angle1,angle2,angle3,name):
+                self.segment1 = segment1
+                self.segment2 = segment2
+                self.segment3 = segment3
+                self.angle1 = angle1
+                self.angle2 = angle2
+                self.angle3 = angle3
+                self.name = name
+                
+        class segment_congruence:
+            def __init__(self):
+                self.congrbox = []
+                
+                
+            def append(self,segment1,segment2):
+                flag1 = False
+                number1 = -1
+                if segment1 is segment2:
+                    return 
+                
+                for i in range(len(self.congrbox)):
+                    group = self.congrbox[i]
+                    flag2 = False
+                    flag3 = False
+                    for j in range(len(group)):
+                        segmentA = group[j]
+                        if segmentA is segment1:
+                            flag2 = True
+                    for k in range(len(group)):
+                        segmentB = group[k]
+                        if segmentB is segment2:
+                            flag3 = True
+                            
+                    if flag2 and flag3:
+                        number1 = i
+                        self.congrbox.append(group)
+                        break
+                    elif flag2 and (not flag3):
+                        group.append(segment2)
+                        self.congrbox.append(group)
+                        number1 = i
+                        break
+                    elif (not flag2) and flag3:
+                        group.append(segment1)
+                        self.congrbox.append(group)
+                        number1 = i
+                        break
+                    elif (not flag2) and (not flag3):
+                        pass
+                        
+                        
+                        
+                if number1 != -1:
+                    self.congrbox.pop(number1)
+                
+                    
+                if len(self.congrbox) == 0:
+                    self.congrbox.append([segment1,segment2])
+                elif number1 == -1:
+                    
+                    self.congrbox.append([segment1,segment2])
+                    
+            def dialogue(self,i):
+                    s = len(self.congrbox)
+                    if i > s :
+                        print('no')
+                    else:
+                        string0 = ''
+                        group = self.congrbox[i]
+                        for j in range(len(group)-1):
+                            angle = group[j]
+                            string1 = angle.name
+                            string0 = string0 + string1
+                            string0 = string0 + ' と　'
+                        j = len(group)-1
+                        angle = group[j]
+                        string1 = angle.name
+                        string0 = string0 + string1
+                        string0 = string0 + ' は合同'
+                        
+                        return string0
+         
+        class right_angle:
+            def __init__(self):
+                self.rightanglebox = []
+                
+            def append(self,angle1):
+                if not self.rightanglebox:
+                    self.rightanglebox.append(angle1)
+                    return
+                else:
+                    flag1 = False
+                    for i in range(len(self.rightanglebox)):
+                        angleA = self.rightanglebox[i]
+                        if angleA is angle1:
+                            flag1 = True
+                    if (not flag1):
+                        self.rightanglebox.append(angle1)
+                        angle1.set_value(90)
+                
+                
+
+        class angle_congruence:
+            def __init__(self):
+                self.congrbox = []
+                
+                
+            def append(self,angle1,angle2):
+                flag1 = False
+                number1 = -1
+                
+                
+                for i in range(len(self.congrbox)):
+                    group = self.congrbox[i]
+                    flag2 = False
+                    flag3 = False
+                    for j in range(len(group)):
+                        angleA = group[j]
+                        if angleA is angle1:
+                            flag2 = True
+                    for k in range(len(group)):
+                        angleB = group[k]
+                        if angleB is angle2:
+                            flag3 = True
+                            
+                    if flag2 and flag3:
+                        number1 = i
+                        self.congrbox.append(group)
+                        break
+                    elif flag2 and (not flag3):
+                        group.append(angle2)
+                        self.congrbox.append(group)
+                        number1 = i
+                        break
+                    elif (not flag2) and flag3:
+                        group.append(angle1)
+                        self.congrbox.append(group)
+                        number1 = i
+                        break
+                    elif (not flag2) and (not flag3):
+                        pass
+                        
+                        
+                        
+                if number1 != -1:
+                    self.congrbox.pop(number1)
+                
+                    
+                if len(self.congrbox) == 0:
+                    self.congrbox.append([angle1,angle2])
+                elif number1 == -1:
+                    
+                    self.congrbox.append([angle1,angle2])
+                        
+                        
+                        
+            def append_from_value(self,angle1,angleset):
+                value = angle1.value
+                if value == 0:
+                    return
+                else:
+                     for i in range(len(angleset)):
+                         angleA = angleset[i]
+                         if value == angleA.value and (not angleA is angle1):
+                             self.append(angleA,angle1)
+                             break
+                         
+                
+                    
+            def dialogue(self,i):
+                    s = len(self.congrbox)
+                    
+                    if i >= s :
+                        print('no')
+                    else:
+                        string0 = ''
+                        group = self.congrbox[i]
+                        for j in range(len(group)-1):
+                            angle = group[j]
+                            string1 = angle.name
+                            string0 = string0 + string1
+                            string0 = string0 + ' と '
+                        j = len(group)-1
+                        angle = group[j]
+                        string1 = angle.name
+                        string0 = string0 + string1
+                        string0 = string0 + ' は合同'
+                        
+                        return string0
+                    
+        class triangle_congruence:
+            def __init__(self):
+                self.congrbox = []
+                
+            def append(self,triangle1,triangle2):
+                flag1 = False
+                number1 = -1
+                
+                
+                for i in range(len(self.congrbox)):
+                    group = self.congrbox[i]
+                    flag2 = False
+                    flag3 = False
+                    for j in range(len(group)):
+                        triangleA = group[j]
+                        if triangleA is triangle1:
+                            flag2 = True
+                    for k in range(len(group)):
+                        triangleB = group[k]
+                        if triangleB is triangle2:
+                            flag3 = True
+                            
+                    if flag2 and flag3:
+                        number1 = i
+                        self.congrbox.append(group)
+                        break
+                    elif flag2 and (not flag3):
+                        group.append(triangle2)
+                        self.congrbox.append(group)
+                        number1 = i
+                        break
+                    elif (not flag2) and flag3:
+                        group.append(triangle1)
+                        self.congrbox.append(group)
+                        number1 = i
+                        break
+                    elif (not flag2) and (not flag3):
+                        pass
+                        
+                        
+                        
+                if number1 != -1:
+                    self.congrbox.pop(number1)
+                
+                    
+                if len(self.congrbox) == 0:
+                    self.congrbox.append([triangle1,triangle2])
+                elif number1 == -1:
+                    self.congrbox.append([triangle1,triangle2])
+                         
+                
+                
+            def dialogue(self,i):
+                    s = len(self.congrbox)
+                    if i > s :
+                        print('no')
+                    else:
+                        string0 = ''
+                        group = self.congrbox[i]
+                        for j in range(len(group)-1):
+                            triangle = group[j]
+                            string1 = triangle.name
+                            string0 = string0 + string1
+                            string0 = string0 + ' と '
+                        j = len(group)-1
+                        triangle = group[j]
+                        string1 = triangle.name
+                        string0 = string0 + string1
+                        string0 = string0 + ' は合同'
+                        
+                        print(string0)
+                        return string0
+                    
+        class lines_are_parallel:
+            def __init__(self):
+                self.palbox = []
+                
+            def append(self,line1,line2):
+                flag1 = False
+                number1 = -1
+                
+                
+                for i in range(len(self.palbox)):
+                    group = self.palbox[i]
+                    flag2 = False
+                    flag3 = False
+                    for j in range(len(group)):
+                        lineA = group[j]
+                        if lineA is line1:
+                            flag2 = True
+                    for k in range(len(group)):
+                        lineB = group[k]
+                        if lineB is line2:
+                            flag3 = True
+                            
+                    if flag2 and flag3:
+                        number1 = i
+                        self.palbox.append(group)
+                        break
+                    elif flag2 and (not flag3):
+                        group.append(line2)
+                        self.palbox.append(group)
+                        number1 = i
+                        break
+                    elif (not flag2) and flag3:
+                        group.append(line1)
+                        self.palbox.append(group)
+                        number1 = i
+                        break
+                    elif (not flag2) and (not flag3):
+                        pass
+                        
+                        
+                        
+                if number1 != -1:
+                    self.palbox.pop(number1)
+                
+                    
+                if len(self.palbox) == 0:
+                    self.palbox.append([line1,line2])
+                elif number1 == -1:
+                    self.palbox.append([line1,line2])
+                    
+            def dialogue(self,i):
+                s = len(self.palbox)
+                if i > s :
+                    print('no')
+                else:
+                    string0 = ''
+                    group = self.palbox[i]
+                    for j in range(len(group)-1):
+                        line = group[j]
+                        string1 = line.name
+                        string0 = string0 + string1
+                        string0 = string0 + ' と '
+                    j = len(group)-1
+                    line = group[j]
+                    string1 = line.name
+                    string0 = string0 + string1
+                    string0 = string0 + ' は平行'
+                    
+                    return string0
+
+        #ある点が直線に乗っているか判断するメソッド
+        def check_point_on_line(pointA,line1):
+            if line1.points is None:
+                return False
+            for i in range(len(line1.points)):
+                point = line1.points[i]
+                if pointA is point:
+                    return True
+                
+            return False
+            
+            
+        #三つの点が一直線上にあるか判断する
+        def check_three_point_are_same_line(pointA,pointB,pointC,lineset1):
+            flag1 = False
+            for i in range(len(lineset1)):
+                lines = lineset1[i]
+                for j in range(len(lines.points)):
+                    point1 = lines.points[j]
+                    if point1 is pointA:
+                        for k in range(len(lines.points)):
+                            point2 = lines.points[k]
+                            if point2 is pointB:
+                                for l in range(len(lines.points)):
+                                    point3 = lines.points[l]
+                                    if point3 is pointC:
+                                        flag1 = True
+                
+            return flag1
+
+        # 二つの角が対頂角かどうか判断する          
+        def check_vertical_angle(angle1,angle2,lineset1):
+            ver1 = angle1.vertexpoint
+            ver2 = angle2.vertexpoint
+            flag1 = False
+            
+            if ver1 is ver2:
+                aux11 = angle1.auxiliarypoint1
+                aux12 = angle1.auxiliarypoint2
+                aux21 = angle2.auxiliarypoint1
+                aux22 = angle2.auxiliarypoint2
+                if check_three_point_are_same_line(aux11,ver1,aux21,lineset1) and check_three_point_are_same_line(aux12,ver1,aux22,lineset1):
+                    flag1 = True
+                if check_three_point_are_same_line(aux11,ver1,aux22,lineset1) and check_three_point_are_same_line(aux12,ver1,aux21,lineset1):
+                    flag1 = True
+                    
+                
+                
+                
+            return flag1
+        #(定理)対頂角は等しい           
+        def vertical_angle_is_congruent(angleset,angle_congruence1,lineset1):
+            for i in range(len(angleset)):
+                for j in range(len(angleset)):
+                    if i == j or i > j:
+                        pass
+                    else:
+                        angleA = angleset[i]
+                        angleB = angleset[j]
+                        flag1 = check_vertical_angle(angleA,angleB,lineset1)
+                        if flag1:
+                            angle_congruence1.append(angleA,angleB)
+                            
+        #二つの点からそれを通る直線を返すメソッド
+        def take_line_from_two_points(pointA,pointB,lineset1):
+            for i in range(len(lineset1)):
+                lineC = lineset1[i]
+                lineA = lineC.points
+                flag1 = False
+                flag2 = False
+                for j in range(len(lineA)):
+                    point1 = lineA[j]
+                    if point1 is pointA:
+                        flag1 = True
+                for j in range(len(lineA)):
+                    point1 = lineA[j]
+                    if point1 is pointB:
+                        flag2 = True
+                        
+                if flag1 and flag2:
+                    return lineC
+            
+            
+            
+        #角を構成する二つの直線を返すメソッド                    
+        def take_line_from_angle(angle1,lineset1):
+            ver1 = angle1.vertexpoint
+            aux1 = angle1.auxiliarypoint1
+            aux2 = angle1.auxiliarypoint2
+            
+            line1 = take_line_from_two_points(ver1,aux1,lineset1)
+            line2 = take_line_from_two_points(ver1,aux2,lineset1)
+            
+            return [line1,line2]
+            
+            
+        #二つの直線が平行か確認するメソッド
+        def check_two_lines_are_parallel(lineA,lineB,parallellines1):
+            for i in range(len(parallellines1.palbox)):
+                parlines = parallellines1.palbox[i]
+                flag1 = False
+                flag2 = False
+                for j in range(len(parlines)):
+                    line1 = parlines[j]
+                    if line1 is lineA:
+                        flag1 = True
+                    elif line1 is lineB:
+                        flag2 = True
+                        
+                if flag1 and flag2 :
+                    return True
+                else:
+                    return False
+                    
+        #二つの点からベクトルを生成(始点がA)
+        def make_vector(pointA,pointB):
+            x1 = pointA.x
+            y1 = pointA.y
+            x2 = pointB.x
+            y2 = pointB.y  
+            return [x2-x1,y2-y1]       
+
+        #二つのベクトルの内積を取る
+        def calculate_inner_product(vector1,vector2):
+            x1 = vector1[0]
+            y1 = vector1[1]
+            x2 = vector2[0]
+            y2 = vector2[1]
+            
+            z = (x1*x2 + y1*y2)
+            return z 
+               
+        #二点を通る直線の式を返す
+        def calculate_line_equation_from_two_points(pointA,pointB):
+            x1 = pointA.x
+            y1 = pointA.y
+            x2 = pointB.x
+            y2 = pointB.y
+            
+            a = y1-y2
+            b = x2-x1
+            c = x1*y2-x2*y1
+            
+            return [a,b,c]
+
+        #二つの点が直線に関して同じ側にあるならTrueを返すメソッド
+        def check_two_points_are_same_side_with_line(pointA,pointB,line1):
+            pointC = line1.points[0]
+            pointD = line1.points[1]
+            
+            [a,b,c] = calculate_line_equation_from_two_points(pointC,pointD)
+            
+            if check_point_on_line(pointA,line1) or check_point_on_line(pointB,line1):
+                return False
+            
+            sA = a*pointA.x + b*pointA.y + c
+            sB = a*pointB.x + b*pointB.y + c
+            
+            if sA*sB > 0:
+                return True
+            elif sA*sB < 0:
+                return False
+            else:
+                return False
+
+        #二つの角が錯角ならばTrueを返す    
+        def check_two_angles_are_alternate_angles(angleA,angleB,lineset):
+            verA = angleA.vertexpoint
+            verB = angleB.vertexpoint
+            lineX = take_line_from_two_points(verA,verB,lineset)
+            if lineX is None:
+                return False
+            
+            aux11 = angleA.auxiliarypoint1
+            aux12 = angleA.auxiliarypoint2
+            aux1 = [aux11,aux12]
+            
+            aux21 = angleB.auxiliarypoint1
+            aux22 = angleB.auxiliarypoint2
+            aux2 = [aux21,aux22]
+            
+            
+            for i in range(2):
+                for j in range(2):
+                    if i != j:
+                        for k in range(2):
+                            for m in range(2):
+                                if k != m:
+                                    auxA1 = aux1[i]
+                                    auxA2 = aux1[j]
+                                    auxB1 = aux2[k]
+                                    auxB2 = aux2[m]
+                                    flag1 = False
+                                    flag2 = False
+                                    if check_point_on_line(auxA2,lineX):
+                                    
+                                        flag1 = True
+                                    if check_point_on_line(auxB2,lineX):
+                                        flag2 = True
+                                        
+                                    lineA = take_line_from_two_points(verA,auxA1,lineset)
+                                    lineB = take_line_from_two_points(verB,auxB1,lineset)
+                                    
+                                    flag3 = False
+                                    flag4 = False
+                                    vec1 = make_vector(auxA2,verB)
+                                    vec2 = make_vector(auxB2,verA)
+                                    
+                                    if calculate_inner_product(vec1,vec2) < 0:
+                                        flag3 = True
+                                        
+                                    if not check_vertical_angle(angleA,angleB,lineset):
+                                        flag4 = True
+                                    flag5 = False
+                                    if  not check_two_points_are_same_side_with_line(auxA1, auxB1, lineX):
+                                        flag5 = True
+                                    
+                                    if flag1 and flag2 and flag3 and flag4 and flag5:
+                                        
+                                        return True
+            return False
+            
+        #二つの角が同位角かどうかチェックする.同位角ならTrueを返す
+        def check_two_angles_are_correspoinding_angles(angleA,angleB,lineset):
+            verA = angleA.vertexpoint
+            verB = angleB.vertexpoint
+            lineX = take_line_from_two_points(verA,verB,lineset)
+            if lineX is None:
+                return False
+            
+            aux11 = angleA.auxiliarypoint1
+            aux12 = angleA.auxiliarypoint2
+            aux1 = [aux11,aux12]
+            
+            aux21 = angleB.auxiliarypoint1
+            aux22 = angleB.auxiliarypoint2
+            aux2 = [aux21,aux22]
+            
+            for i in range(2):
+                for j in range(2):
+                    if i != j:
+                        for k in range(2):
+                            for m in range(2):
+                                if k != m:
+                                    auxA1 = aux1[i]
+                                    auxA2 = aux1[j]
+                                    auxB1 = aux2[k]
+                                    auxB2 = aux2[m]   
+                                    flag1 = False
+                                    flag2 = False
+                                    if check_point_on_line(auxA2,lineX):
+                                        flag1 = True
+                                    if check_point_on_line(auxB2,lineX):
+                                        flag2 = True
+                                    
+                                    vecA = make_vector(verA,auxA2)
+                                    vecB = make_vector(verB,auxB2)
+                                    
+                                    s = calculate_inner_product(vecA,vecB)
+                                    flag3 = False
+                                    if s > 0:
+                                        flag3 = True
+                                    
+                                    flag4 = False
+                                    if check_two_points_are_same_side_with_line(auxA1, auxB1, lineX):
+                                        flag4 = True
+                                        
+                                    flag5 = False
+                                    if not check_vertical_angle(angleA,angleB,lineset):
+                                        flag5 = True
+                                        
+                                    if flag1 and flag2 and flag3 and flag4 and flag5:
+                                        return True
+                                    
+            return False
+
+        #錯角が等しい直線は平行                            
+        def alternate_angle_are_congruent_then_two_lines_are_parallel(angleset,lineset,angle_cong,parallel_lines):
+            for i in range(len(angleset)):
+                for j in range(len(angleset)):
+                    if i > j:
+                        angleA = angleset[i]
+                        angleB = angleset[j]
+                        flag1 = False
+                        flag2 = False
+                        if check_two_angles_are_alternate_angles(angleA, angleB, lineset) :
+                            flag1 = True
+                        if check_two_angles_congruent(angleA, angleB, angle_cong):
+                        
+                            flag2 = True
+                        if flag1 and flag2:
+                            
+                            verA = angleA.vertexpoint
+                            verB = angleB.vertexpoint
+                            
+                            auxA1 = angleA.auxiliarypoint1
+                            auxA2 = angleA.auxiliarypoint2
+                            auxA = [auxA1,auxA2]
+                            
+                            auxB1 = angleB.auxiliarypoint1
+                            auxB2 = angleB.auxiliarypoint2
+                            auxB = [auxB1,auxB2]
+                            
+                            lineX = take_line_from_two_points(verA,verB,lineset)
+                            for k in range(2):
+                                pointA = auxA[k]
+                                if check_point_on_line(pointA,lineX):
+                                    pass
+                                else:
+                                    for l in range(2):
+                                        pointB = auxB[l]
+                                        if check_point_on_line(pointB,lineX):
+                                            pass
+                                        else:
+                                            lineA = take_line_from_two_points(pointA, verA, lineset)
+                                            lineB = take_line_from_two_points(pointB,verB,lineset)
+                                    
+                                            parallel_lines.append(lineA,lineB)
+                                    
+                                    
+        #同位角が等しい直線は平行                            
+        def correspoinding_angle_are_congruent_then_two_lines_are_parallel(angleset,lineset,angle_cong,parallel_lines):
+            for i in range(len(angleset)):
+                for j in range(len(angleset)):
+                    if i > j:
+                        angleA = angleset[i]
+                        angleB = angleset[j]
+                        flag1 = False
+                        flag2 = False
+                        if check_two_angles_are_correspoinding_angles(angleA, angleB, lineset) :
+                            flag1 = True
+                        if check_two_angles_congruent(angleA, angleB, angle_cong):
+                            flag2 = True
+                        if flag1 and flag2:
+                            verA = angleA.vertexpoint
+                            verB = angleB.vertexpoint
+                            
+                            auxA1 = angleA.auxiliarypoint1
+                            auxA2 = angleA.auxiliarypoint2
+                            auxA = [auxA1,auxA2]
+                            
+                            auxB1 = angleB.auxiliarypoint1
+                            auxB2 = angleB.auxiliarypoint2
+                            auxB = [auxB1,auxB2]
+                            
+                            lineX = take_line_from_two_points(verA,verB,lineset)
+                            for k in range(2):
+                                pointA = auxA[k]
+                                if check_point_on_line(pointA,lineX):
+                                    pass
+                                else:
+                                    for l in range(2):
+                                        pointB = auxB[l]
+                                        if check_point_on_line(pointB,lineX):
+                                            pass
+                                        else:
+                                            lineA = take_line_from_two_points(pointA, verA, lineset)
+                                            lineB = take_line_from_two_points(pointB,verB,lineset)
+                                    
+                                            parallel_lines.append(lineA,lineB)     
+                            
+            
+            
+        #二つの線分から間にある角を返すメソッド
+        def return_angle_from_two_segments(segmentA,segmentB,angleset):
+            pointA1 = segmentA.point1
+            pointA2 = segmentA.point2
+            pointB1 = segmentB.point1
+            pointB2 = segmentB.point2
+            
+            if pointA1 is pointB1 and (not pointA2 is pointB2):
+                vertex = pointA1
+                aux1 = pointA2
+                aux2 = pointB2
+                
+                for i in range(len(angleset)):
+                    angle = angleset[i]
+                    vertexA = angle.vertexpoint
+                    auxiliarypoint1 = angle.auxiliarypoint1
+                    auxiliarypoint2 = angle.auxiliarypoint2
+                    flag1 = False
+                    flag2 = False
+                    
+                    if aux1 is auxiliarypoint1 and aux2 is auxiliarypoint2:
+                        flag1 = True
+                    elif aux1 is auxiliarypoint2 and aux2 is auxiliarypoint1:
+                        flag2 = True
+                        
+                    if (flag1 or flag2) and vertexA is vertex:
+                        return angle
+                    
+            elif pointA1 is pointB2 and (not pointA2 is pointB1):
+                vertex = pointA1
+                aux1 = pointA2
+                aux2 = pointB1
+                
+                for i in range(len(angleset)):
+                    angle = angleset[i]
+                    vertexA = angle.vertexpoint
+                    auxiliarypoint1 = angle.auxiliarypoint1
+                    auxiliarypoint2 = angle.auxiliarypoint2
+                    flag1 = False
+                    flag2 = False
+                    
+                    if aux1 is auxiliarypoint1 and aux2 is auxiliarypoint2:
+                        flag1 = True
+                    elif aux1 is auxiliarypoint2 and aux2 is auxiliarypoint1:
+                        flag2 = True
+                        
+                    if (flag1 or flag2) and vertexA is vertex:
+                        return angle
+            elif pointA2 is pointB1 and (not pointA1 is pointB2):
+                 vertex = pointA2
+                 aux1 = pointA1
+                 aux2 = pointB2
+                 
+                 for i in range(len(angleset)):
+                     angle = angleset[i]
+                     vertexA = angle.vertexpoint
+                     auxiliarypoint1 = angle.auxiliarypoint1
+                     auxiliarypoint2 = angle.auxiliarypoint2
+                     flag1 = False
+                     flag2 = False
+                     
+                     if aux1 is auxiliarypoint1 and aux2 is auxiliarypoint2:
+                         flag1 = True
+                     elif aux1 is auxiliarypoint2 and aux2 is auxiliarypoint1:
+                         flag2 = True
+                         
+                     if (flag1 or flag2) and vertexA is vertex:
+                         return angle
+            elif pointA2 is pointB2 and (not pointA1 is pointB1):
+                 vertex = pointA2
+                 aux1 = pointA1
+                 aux2 = pointB1
+                 
+                 for i in range(len(angleset)):
+                     angle = angleset[i]
+                     vertexA = angle.vertexpoint
+                     auxiliarypoint1 = angle.auxiliarypoint1
+                     auxiliarypoint2 = angle.auxiliarypoint2
+                     flag1 = False
+                     flag2 = False
+                     
+                     if aux1 is auxiliarypoint1 and aux2 is auxiliarypoint2:
+                         flag1 = True
+                     elif aux1 is auxiliarypoint2 and aux2 is auxiliarypoint1:
+                         flag2 = True
+                         
+                     if (flag1 or flag2) and vertexA is vertex:
+                         return angle
+                  
+            
+                    
+                
+            
+        #(定理)平行線の錯角、同位角は等しい(バグあり、後で直す.同位角、錯角の判定が暫定的)
+        def parallel_angle_is_congruent(angleset,angle_congruence1,lineset1,parlines):
+            for i in range(len(angleset)):
+                for j in range(len(angleset)):
+                    if i == j or i > j:
+                        pass
+                    else:
+                        angleA = angleset[i]
+                        angleB = angleset[j]
+                        
+                        verA = angleA.vertexpoint
+                        verB = angleB.vertexpoint
+                        auxA1 = angleA.auxiliarypoint1
+                        auxA2 = angleA.auxiliarypoint2
+                        auxB1 = angleB.auxiliarypoint1
+                        auxB2 = angleB.auxiliarypoint2
+                        vecA1 = make_vector(verA,auxA1)
+                        vecA2 = make_vector(verA,auxA2)
+                        vecB1 = make_vector(verB,auxB1)
+                        vecB2 = make_vector(verB,auxB2)
+                        
+                        valueA = calculate_inner_product(vecA1,vecA2)
+                        valueB = calculate_inner_product(vecB1,vecB2)
+                        
+                        s = valueA*valueB
+                        flag1 = False
+                        if s > 0 :
+                            flag1 = True
+                        
+                        lineA1 = take_line_from_angle(angleA,lineset1)[0]
+                        lineA2 = take_line_from_angle(angleA,lineset1)[1]
+                        lineB1 = take_line_from_angle(angleB,lineset1)[0]
+                        lineB2 = take_line_from_angle(angleB,lineset1)[1]
+                        if lineA1 is lineB1:
+                            if check_two_lines_are_parallel(lineA2,lineB2,parlines) and flag1:
+                                angle_congruence1.append(angleA,angleB)
+                        elif lineA1 is lineB2:
+                            if check_two_lines_are_parallel(lineA2,lineB1,parlines) and flag1:
+                                angle_congruence1.append(angleA,angleB)
+                        elif lineA2 is lineB1:
+                            if check_two_lines_are_parallel(lineA1,lineB2,parlines) and flag1:
+                                angle_congruence1.append(angleA,angleB)
+                        elif lineA2 is lineB2:
+                            if check_two_lines_are_parallel(lineA1,lineB1,parlines) and flag1:
+                                angle_congruence1.append(angleA,angleB)
+          
+
+        #二つの線分が線分合同か調べるメソッド
+        def check_two_segments_congruent(segmentA,segmentB,segment_cong):
+            flag1 = False
+            if segmentA is segmentB:
+                flag1 = True
+            
+
+            for i in range(len(segment_cong.congrbox)):
+                segT = segment_cong.congrbox[i]
+                segC = segT[0]
+                segD = segT[1]
+                
+                if ((segC is segmentA) and (segD is segmentB)) or ((segD is segmentA) and (segC is segmentB)):
+                    
+                    flag1 = True
+                    
+            return flag1
+
+        #二つの角度が合同か調べるメソッド
+        def check_two_angles_congruent(angleA,angleB,angle_cong):
+            flag1 = False
+            if angleA is angleB:
+                flag1 = True
+            
+
+            for i in range(len(angle_cong.congrbox)):
+                angT = angle_cong.congrbox[i]
+                angC = angT[0]
+                angD = angT[1]
+                
+                if ((angC is angleA) and (angD is angleB)) or ((angC is angleB) and (angD is angleA)):
+                    flag1 = True
+                    
+            return flag1
+
+        #anglelistの中に存在するsegmentAに隣接する角度のみを返す
+        def take_adjacent_angle_with_segment(segmentA,anglelist):
+            ans = []
+            pointA1 = segmentA.point1
+            pointA2 = segmentA.point2
+            for i in range(len(anglelist)):
+                angA = anglelist[i]
+                verA = angA.vertexpoint
+                if verA is pointA1 or verA is pointA2:
+                    ans.append(angA)
+                    
+                    
+            return ans
+                
+                
+                
+
+
+        #一辺とその両端の角が等しければ三角形は合同
+        def triangle_is_congruent_oneline_twoangles(triangleA,triangleB,angleset,angle_cong,segment_cong,triangle_cong):
+            segA1 = triangleA.segment1
+            segA2 = triangleA.segment2
+            segA3 = triangleA.segment3
+            segA = [segA1,segA2,segA3]
+            segB1 = triangleB.segment1
+            segB2 = triangleB.segment2
+            segB3 = triangleB.segment3
+            segB = [segB1,segB2,segB3]
+            
+            angA1 = triangleA.angle1
+            angA2 = triangleA.angle2
+            angA3 = triangleA.angle3
+            angA = [angA1,angA2,angA3]
+            angB1 = triangleB.angle1
+            angB2 = triangleB.angle2
+            angB3 = triangleB.angle3
+            angB = [angB1,angB2,angB3]
+            
+            for i in range(3):
+                for j in range(3):
+                    for k in range(3):
+                        if i != j and j != k and k != i:
+                            seg11 = segA[i]
+                            seg12 = segA[j]
+                            seg13 = segA[k]
+                            for l in range(3):
+                                for m in range(3):
+                                    for n in range(3):
+                                        if l != m and m != n and n != l:
+                                            seg21 = segB[l]
+                                            seg22 = segB[m]
+                                            seg23 = segB[n]
+                                            
+                                            flag1 = False
+                                            flag2 = False
+                                            
+                                            if check_two_segments_congruent(seg11,seg21,segment_cong):
+                                                flag1 = True
+                                            angleA1 = return_angle_from_two_segments(seg11,seg12,angleset)
+                                            angleB1 = return_angle_from_two_segments(seg21,seg22,angleset)
+                                            
+                                            angleA2 = return_angle_from_two_segments(seg11,seg13,angleset)
+                                            angleB2 = return_angle_from_two_segments(seg21,seg23,angleset)
+                                            if check_two_angles_congruent(angleA1,angleB1,angle_cong) and check_two_angles_congruent(angleA2,angleB2,angle_cong):
+                                                flag2 = True
+                                                
+                                            if flag1 and flag2:
+                                                segment_cong.append(seg12,seg22)
+                                                segment_cong.append(seg13,seg23)
+                                                
+                                                angleA3 = return_angle_from_two_segments(seg12,seg13,angleset)
+                                                angleB3 = return_angle_from_two_segments(seg22,seg23,angleset)
+                                                
+                                                angle_cong.append(angleA3,angleB3)
+                                                
+                                                triangle_cong.append(triangleA,triangleB)
+                                            
+                            
+        #(定理)二つの辺とその間の角が等しい三角形は合同
+        def triangle_is_congruent_two_segments_and_one_angle(triangleA,triangleB,angle_cong,segment_cong,triangle_cong,angleset):
+            segA1 = triangleA.segment1
+            segA2 = triangleA.segment2
+            segA3 = triangleA.segment3
+            segA = [segA1,segA2,segA3]
+            segB1 = triangleB.segment1
+            segB2 = triangleB.segment2
+            segB3 = triangleB.segment3
+            segB = [segB1,segB2,segB3]
+            
+            angA1 = triangleA.angle1
+            angA2 = triangleA.angle2
+            angA3 = triangleA.angle3
+            angA = [angA1,angA2,angA3]
+            angB1 = triangleB.angle1
+            angB2 = triangleB.angle2
+            angB3 = triangleB.angle3
+            angB = [angB1,angB2,angB3]
+            
+            flag4 = False
+            string0 = ""
+            
+            for i in range(3):
+                for j in range(3):
+                    for k in range(3):
+                        if (not i==j) and (not i == k) and (not j == k):
+                            seg1 = segA[i]
+                            seg2 = segA[j]
+                            seg3 = segA[k]
+                            flag1 = False
+                            flag2 = False
+                            flag3 = False
+                            for l in range(3):
+                                for m in range(3):
+                                    for n in range(3):
+                                        if (not l == m) and (not m == n) and (not l == n):
+                                            flag1 = False
+                                            flag2 = False
+                                            flag3 = False
+                                            
+                                            seg21 = segB[l]
+                                            seg22 = segB[m]
+                                            seg23 = segB[n]
+                                            if check_two_segments_congruent(seg1,seg21,segment_cong):
+                                                flag1 = True
+                                            if check_two_segments_congruent(seg2,seg22,segment_cong):
+                                                flag2 = True
+                                            if flag1 and flag2:
+                                
+                                                angleA = return_angle_from_two_segments(seg1,seg2,angleset)
+                                                angleB = return_angle_from_two_segments(seg21,seg22,angleset)
+                                            
+                                                if (not angleA is None) and (not angleB is None):
+                                                    if check_two_angles_congruent(angleA,angleB,angle_cong):
+                                                        flag3 = True
+                                            if flag1 and flag2 and flag3:
+                                                segment_cong.append(seg3,seg23)
+                                                angleA2 = return_angle_from_two_segments(seg1,seg3,angleset)
+                                                angleB2 = return_angle_from_two_segments(seg21,seg23,angleset)
+                                                angle_cong.append(angleA2,angleB2)
+                                                angleA3 = return_angle_from_two_segments(seg2,seg3,angleset)
+                                                angleB3 = return_angle_from_two_segments(seg22,seg23,angleset)
+                                                angle_cong.append(angleA3,angleB3)
+                                                flag4 = True
+                                                triangle_cong.append(triangleA,triangleB)
+                                                string0 = string0 + triangleA.name + "と" + triangleB.name + "において\n"
+                                                string0 = string0 + seg1.name + "と" + seg21.name + "は等しい\n"
+                                                string0 = string0 + seg2.name + "と" + seg22.name + "は等しい\n"
+                                                string0 = string0 + angleA.name + "と" + angleB.name + "は等しい\n"
+                                                string0 = string0 + "二辺とその間の角がそれぞれ等しいので\n"
+                                                string0 = string0 + triangleA.name + "と" + triangleB.name + "は合同\n"
+                                                return string0
+                                                
+            if flag4:
+                    triangle_cong.append(triangleA,triangleB)
+                        
+                            
+        #(定理)三辺が等しい三角形は合同                   
+        def triangle_is_congruent_three_segments(triangleA,triangleB,angle_cong,segment_cong,triangle_cong,angleset):
+            segA1 = triangleA.segment1
+            segA2 = triangleA.segment2
+            segA3 = triangleA.segment3
+            segA = [segA1,segA2,segA3]
+            segB1 = triangleB.segment1
+            segB2 = triangleB.segment2
+            segB3 = triangleB.segment3
+            segB = [segB1,segB2,segB3]
+            
+            angA1 = triangleA.angle1
+            angA2 = triangleA.angle2
+            angA3 = triangleA.angle3
+            angA = [angA1,angA2,angA3]
+            angB1 = triangleB.angle1
+            angB2 = triangleB.angle2
+            angB3 = triangleB.angle3
+            angB = [angB1,angB2,angB3]
+            
+            flag4 = False
+            
+            for i in range(3):
+                for j in range(3):
+                    for k in range(3):
+                        if (not i == j) and (not i == k) and (not j == k):
+                            seg1 = segA[i]
+                            seg2 = segA[j]
+                            seg3 = segA[k]
+                            flag1 = False
+                            flag2 = False
+                            flag3 = False
+                            if check_two_segments_congruent(seg1,segB1,segment_cong):
+                                flag1 = True
+                            if check_two_segments_congruent(seg2,segB2,segment_cong):
+                                flag2 = True
+                            if check_two_segments_congruent(seg3,segB3,segment_cong):
+                                flag3 = True
+                                
+                            if flag1 and flag2 and flag3:
+                                
+                                angleA1 = return_angle_from_two_segments(seg1,seg2,angleset)
+                                angleB1 = return_angle_from_two_segments(segB1,segB2,angleset)
+                                angle_cong.append(angleA1,angleB1)
+                                
+                                angleA2 = return_angle_from_two_segments(seg2,seg3,angleset)
+                                angleB2 = return_angle_from_two_segments(segB2,segB3,angleset)
+                                angle_cong.append(angleA2,angleB2)
+                                
+                                angleA3 = return_angle_from_two_segments(seg3,seg1,angleset)
+                                angleB3 = return_angle_from_two_segments(segB3,segB1,angleset)
+                                angle_cong.append(angleA3,angleB3)
+                                flag4 = True
+                                triangle_cong.append(triangleA,triangleB)
+                                return 
+            if flag4:
+                triangle_cong.append(triangleA,triangleB)
+                                
+                                
+            
+           
+                        
+        def triangle_is_congruent_oneline_twoangles_auto(triangleset,angle_cong,segment_cong,triangle_cong,angleset):
+            for i in range(len(triangleset)):
+                for j in range(len(triangleset)):
+                    if i > j:
+                        triangleA = triangleset[i]
+                        triangleB = triangleset[j]
+                        triangle_is_congruent_oneline_twoangles(triangleA,triangleB,angleset,angle_cong,segment_cong,triangle_cong)
+                        
+        def triangle_is_congruent_two_segments_and_one_angle_auto(triangleset,angle_cong,segment_cong,triangle_cong,angleset):
+            string0 = ""
+            for i in range(len(triangleset)):
+                for j in range(len(triangleset)):
+                    if i > j:
+                        triangleA = triangleset[i]
+                        triangleB = triangleset[j]
+                        string1 = triangle_is_congruent_two_segments_and_one_angle(triangleA, triangleB, angle_cong, segment_cong, triangle_cong, angleset)
+                        string0 = string0 + string1
+                        
+            return string0
+
+        def triangle_is_congruent_three_segments_auto(triangleset,angle_cong,segment_cong,triangle_cong,angleset):
+            for i in range(len(triangleset)):
+                for j in range(len(triangleset)):
+                    if i > j:
+                        triangleA = triangleset[i]
+                        triangleB = triangleset[j]
+                        triangle_is_congruent_three_segments(triangleA, triangleB, angle_cong, segment_cong, triangle_cong, angleset)
+
+
+        #ベクトルとx軸との角度を返す
+        def return_direction_of_vector(vector1):
+            x1 = vector1[0]
+            y1 = vector1[1]
+            
+            norm1 = math.sqrt(x1**2 + y1**2)
+            
+            innerproduct1 = calculate_inner_product(vector1,[1,0])
+            
+            
+            s1 = innerproduct1/(norm1)
+         
+            
+            flag1 = True
+            flag2 = True
+            if x1 < 0 :
+                flag1 = False
+            if y1 < 0 :
+                flag2 = False
+                
+            cos_theta = np.clip(s1,-1.0,1.0)
+            
+            rad = np.arccos(cos_theta)
+           
+            angle1 = 0
+            if flag1 and flag2 :
+                angle1 = rad
+            elif flag1 and (not flag2) :
+                angle1 = 2*math.pi - rad
+            elif (not flag1) and flag2 :
+                angle1 = rad
+            elif (not flag1) and (not flag2):
+                angle1 = 2*math.pi - rad
+            
+            return(angle1)
+             
+            
+                
+            
+            
+
+        #円周にある点を順番に並べる
+        def put_points_in_order_on_circle(circle1):
+            center = circle1.center
+            pointlist = circle1.points
+            numberofpoints = len(pointlist)
+            angle = [0]*numberofpoints
+            
+            for i in range(numberofpoints):
+                x1 = pointlist[i].x - center.x
+                y1 = pointlist[i].y - center.y
+                vector1 = [x1,y1]
+                angle[i] = return_direction_of_vector(vector1)
+                
+            
+            order = [0]*numberofpoints
+            
+            for i in range(numberofpoints):
+                score = 0
+                for j in range(numberofpoints):
+                    if angle[i] > angle[j]:
+                        score = score + 1
+                order[i] = score   
+                
+            ordered_pointlist = []
+            
+            for i in range(numberofpoints):
+                index = 0
+                for j in range(numberofpoints):
+                    if order[j] == i:
+                        index = j
+                        
+                pointA = pointlist[index]
+                ordered_pointlist.append(pointA)
+                
+            return(ordered_pointlist)
+         
+        #直線上の三点の順番を返すメソッド point1とpoint2がoriginに関して同じ側にあるか
+        def check_two_points_is_same_side_on_line(lineset,origin,point1,point2):
+            x = origin.x
+            y = origin.y
+            x1 = point1.x
+            y1 = point1.y
+            x2 = point2.x
+            y2 = point2.y
+            
+            vec1 = [x1-x,y1-y]
+            vec2 = [x2-x,y2-y]
+            s = calculate_inner_product(vec1,vec2)
+            
+            if s > 0:
+                return True
+
+
+
+               
+        #3つの点から角を返すメソッド
+        def return_angle_from_three_points(angleset,lineset,verpoint,auxpoint1,auxpoint2):
+            for i in range(len(angleset)):
+                angle1 = angleset[i]
+                aux1 = angle1.auxiliarypoint1
+                aux2 = angle1.auxiliarypoint2
+                flag1 = False
+                flag2 = False
+                
+                if verpoint is angle1.vertexpoint :
+                    flag1 = True
+                line1 = take_line_from_two_points(verpoint,aux1,lineset)
+                for j in range(len(line1.points)):
+                    point = line1.points[j]
+                    if point is auxpoint1 and (check_two_points_is_same_side_on_line(lineset,angle1.vertexpoint,aux1,auxpoint1)):
+                        line2 = take_line_from_two_points(verpoint,aux2,lineset)
+                        for k in range(len(line2.points)):
+                            point2 = line2.points[k]
+                            if point2 is auxpoint2 and (check_two_points_is_same_side_on_line(lineset,angle1.vertexpoint,aux2,auxpoint2)):
+                                flag2 = True
+                    elif point is auxpoint2 and(check_two_points_is_same_side_on_line(lineset,angle1.vertexpoint,aux1,auxpoint2)):
+                        line2 = take_line_from_two_points(verpoint,aux2,lineset)
+                        for k in range(len(line2.points)):
+                            point2 = line2.points[k]
+                            if point2 is auxpoint1 and (check_two_points_is_same_side_on_line(lineset,angle1.vertexpoint,aux2,auxpoint1)):
+                                flag2 = True
+                if flag1 and flag2:
+                    return angle1
+                
+                
+        #円周角の定理
+        def inscribed_angle_theorem(circle,angleset,lineset,angle_cong):
+            pointlist = put_points_in_order_on_circle(circle)
+            length = len(pointlist)  
+            if length < 3:
+                return None
+            for i in range(len(pointlist)):
+                dq = deque(pointlist)
+                dq.rotate(i)
+                for j in range(len(pointlist)):
+                    for k in range(len(dq)):
+                        for l in range(len(dq)):
+                            for m in range(len(dq)):
+                                if j < k and k < m:
+                                    if j < l and l < m and k <l:
+                                        point1 = dq[j]
+                                        point2 = dq[m]
+                                        pointA = dq[k]
+                                        pointB = dq[l]
+                                        angle1 = return_angle_from_three_points(angleset,lineset,pointA,point1,point2)
+                                        angle2 = return_angle_from_three_points(angleset,lineset,pointB,point1,point2)
+                                        if angle1 is not None and angle2 is not None:
+                                            angle_cong.append(angle1,angle2)
+                                        
+        def inscribed_angle_theorem_auto(circlelist,angleset,lineset,angle_cong):
+            for i in range(len(circlelist)):
+                circle1 = circlelist[i]
+                inscribed_angle_theorem(circle1,angleset,lineset,angle_cong)
+        #(定理)直径に対する円周角は直角       
+        def inscribed_angle_theorem_diameter(circle,angleset,lineset,angle_cong,right_angle):
+            pointlist = put_points_in_order_on_circle(circle)
+            length = len(pointlist)
+            center = circle.center
+            
+            for i in range(length):
+                for j in range(length):
+                    if i < j:
+                        pointA = pointlist[i]
+                        pointB = pointlist[j]
+                        if check_three_point_are_same_line(pointA, pointB, center, lineset):
+                            for k in range(length):
+                                if i != k and j != k :
+                                    pointC = pointlist[k]
+                                    angleACB = return_angle_from_three_points(angleset, lineset, pointC, pointA, pointB)
+                                    
+                                    if (not angleACB is None):
+                                        angleACB.set_value(90)
+                                        angleset_traffic_control(angle_cong,angleset,right_angle)
+        #(定理)二等辺三角形の底角は等しい                                
+        def isoceles_triangle_base_angle_are_congruent(triangle1,angleset,angle_cong,segment_cong):
+            
+            
+            segment1 = triangle1.segment1
+            segment2 = triangle1.segment2
+            segment3 = triangle1.segment3
+            segmentbox = [segment1,segment2,segment3]
+            
+            for i in range(3):
+                for j in range(3):
+                    if i < j:
+                        segA = segmentbox[i]
+                        segB = segmentbox[j]
+                        if check_two_segments_congruent(segA,segB,segment_cong):
+                            for k in range(3):
+                                if k != i and k != j:
+                                    segC = segmentbox[k]
+                                    angleA = return_angle_from_two_segments(segC,segA,angleset)
+                                    angleB = return_angle_from_two_segments(segC,segB,angleset)
+                                    angle_cong.append(angleA,angleB)
+         
+        #(定理)底角の等しい三角形は二等辺三角形
+        def isoceles_triangle_if_base_angle_are_congruent(triangle1,angleset,angle_cong,segment_cong):
+            segment1 = triangle1.segment1
+            segment2 = triangle1.segment2
+            segment3 = triangle1.segment3
+            segmentbox = [segment1,segment2,segment3]
+            
+            for i in range(3):
+                for j in range(3):
+                    for k in range(3):
+                        if i != j and j != k and k != i:
+                            seg1 = segmentbox[i]
+                            seg2 = segmentbox[j]
+                            seg3 = segmentbox[k]
+                            
+                            angle12 = return_angle_from_two_segments(seg1, seg2, angleset)
+                            angle13 = return_angle_from_two_segments(seg1, seg3, angleset)
+                            
+                            if check_two_angles_congruent(angle12, angle13, angle_cong):
+                                segment_cong.append(seg2,seg3)
+                     
+            
+                
+        def angleset_traffic_control(angle_cong,angleset,right_angle):
+            #90度の角度を持つ角を直角に格納
+            for i in range(len(angleset)):
+                angle1 = angleset[i]
+                if angle1.value == 90:
+                    right_angle.append(angle1)
+            #合同な角をすべて同じ角度に調整        
+            congruentanglelist = angle_cong.congrbox
+            if not congruentanglelist:
+                pass
+            else:
+                for j in range(len(congruentanglelist)):
+                    congranglist = congruentanglelist[j]
+                    value = 0
+                    for k in range(len(congranglist)):
+                        angleA = congranglist[k]
+                        if angleA.value != 0:
+                            value = angleA.value
+                            
+                    if value != 0:
+                        for k in range(len(congranglist)):
+                            angleA = congranglist[k]
+                            angleA.set_value(value)
+                            
+            #90度の角度を持つ角を直角に格納
+            for i in range(len(angleset)):
+                angle1 = angleset[i]
+                if angle1.value == 90:
+                    right_angle.append(angle1)
+                    
+            for i in range(len(angleset)):
+                angle1 = angleset[i]
+                angle_cong.append_from_value(angle1,angleset)
+                
+        #線分がどの直線に乗っているか調べるメソッド            
+        def check_segment_on_which_line(segment1,lineset):
+            pointA = segment1.point1
+            pointB = segment1.point2
+            
+            line1 = take_line_from_two_points(pointA,pointB,lineset)
+            return line1
+
+                    
+        #直角の斜辺を返すメソッド
+        def return_hypothenuse(triangle1,angleset):
+            ang1 = triangle1.angle1
+            ang2 = triangle1.angle2
+            ang3 = triangle1.angle3
+            ang = [ang1,ang2,ang3]
+            seg1 = triangle1.segment1
+            seg2 = triangle1.segment2
+            seg3 = triangle1.segment3
+            seg = [seg1,seg2,seg3]
+            
+            for i in range(3):
+                angle = ang[i]
+                if angle.value == 90:
+                    for j in range(3):
+                        for k in range(3):
+                            for l in range(3):
+                                if j != k and k != l and l != j:
+                                    segA = seg[j]
+                                    segB = seg[k]
+                                    segC = seg[l]
+                                    angleA = return_angle_from_two_segments(segA,segB,angleset)
+                                    if angleA is angle:
+                                        return segC
+                                    
+        #直角三角形の斜辺が等しくもう一つの角が等しいとき二つの三角形は合同
+        def right_angle_are_congruent_with_one_angle(triangleA,triangleB,angleset,segment_cong,angle_cong,triangle_cong):
+            segA1 = triangleA.segment1
+            segA2 = triangleA.segment2
+            segA3 = triangleA.segment3
+            segA = [segA1,segA2,segA3]
+            segB1 = triangleB.segment1
+            segB2 = triangleB.segment2
+            segB3 = triangleB.segment3
+            segB = [segB1,segB2,segB3]
+            
+            angA1 = triangleA.angle1
+            angA2 = triangleA.angle2
+            angA3 = triangleA.angle3
+            angA = [angA1,angA2,angA3]
+            angB1 = triangleB.angle1
+            angB2 = triangleB.angle2
+            angB3 = triangleB.angle3
+            angB = [angB1,angB2,angB3]
+            
+            for i in range(3):
+                for j in range(3):
+                    for k in range(3):
+                        if i != j and j != k and k != i:
+                            seg1 = segA[i]
+                            seg2 = segA[j]
+                            seg3 = segA[k]
+                            
+                            for l in range(3):
+                                for m in range(3):
+                                    for n in range(3):
+                                        if l != m and m != n and n !=l:
+                                            seg21 = segB[l]
+                                            seg22 = segB[m]
+                                            seg23 = segB[n]
+                                            
+                                            angleA = return_angle_from_two_segments(seg1,seg2,angleset)
+                                            angleB = return_angle_from_two_segments(seg21,seg22,angleset)
+                                            
+                                            if angleA.value == 90 and angleB.value == 90:
+                                                flag1 = False
+                                                if check_two_segments_congruent(seg3,seg23,segment_cong):
+                                                    flag1 = True
+                                                flag2 = False
+                                                flag3 = False
+                                                angleA2 = return_angle_from_two_segments(seg1,seg3,angleset)
+                                                angleB2 = return_angle_from_two_segments(seg21,seg23,angleset)
+                                                
+                                                angleA3 = return_angle_from_two_segments(seg2,seg3,angleset)
+                                                angleB3 = return_angle_from_two_segments(seg22,seg23,angleset)
+                                                
+                                                if check_two_angles_congruent(angleA2,angleB2,angle_cong):
+                                                    flag2 = True
+                                                if flag1 and flag2:
+                                                    segment_cong.append(seg1,seg21)
+                                                    segment_cong.append(seg2,seg22)
+                                                    angle_cong.append(angleA3,angleB3)
+                                                    triangle_cong.append(triangleA,triangleB)
+                                                    
+        #(定理)直角三角形の斜辺と他の一辺が等しいなら合同
+        def right_angle_are_congruent_with_one_segment(triangleA,triangleB,angleset,segment_cong,angle_cong,triangle_cong):
+            segA1 = triangleA.segment1
+            segA2 = triangleA.segment2
+            segA3 = triangleA.segment3
+            segA = [segA1,segA2,segA3]
+            segB1 = triangleB.segment1
+            segB2 = triangleB.segment2
+            segB3 = triangleB.segment3
+            segB = [segB1,segB2,segB3]
+            
+            angA1 = triangleA.angle1
+            angA2 = triangleA.angle2
+            angA3 = triangleA.angle3
+            angA = [angA1,angA2,angA3]
+            angB1 = triangleB.angle1
+            angB2 = triangleB.angle2
+            angB3 = triangleB.angle3
+            angB = [angB1,angB2,angB3]
+            
+            for i in range(3):
+                for j in range(3):
+                    for k in range(3):
+                        if i != j and j != k and k != i:
+                            seg1 = segA[i]
+                            seg2 = segA[j]
+                            seg3 = segA[k]
+                            
+                            for l in range(3):
+                                for m in range(3):
+                                    for n in range(3):
+                                        if l != m and m != n and n !=l:
+                                            seg21 = segB[l]
+                                            seg22 = segB[m]
+                                            seg23 = segB[n]
+                                            
+                                            angleA = return_angle_from_two_segments(seg1,seg2,angleset)
+                                            angleB = return_angle_from_two_segments(seg21,seg22,angleset)
+                                            
+                                            if angleA.value == 90 and angleB.value == 90:
+                                                
+                                                flag1 = False
+                                                if check_two_segments_congruent(seg3,seg23,segment_cong):
+                                                    flag1 = True
+                                                flag2 = False
+                                                
+                                                
+                                                angleA2 = return_angle_from_two_segments(seg1,seg3,angleset)
+                                                angleB2 = return_angle_from_two_segments(seg21,seg23,angleset)
+                                                
+                                                angleA3 = return_angle_from_two_segments(seg2,seg3,angleset)
+                                                angleB3 = return_angle_from_two_segments(seg22,seg23,angleset)
+                                                
+                                                if check_two_segments_congruent(seg1,seg21,segment_cong):
+                                                    flag2 = True
+                                                if flag1 and flag2:
+                                                    segment_cong.append(seg2,seg22)
+                                                    angle_cong.append(angleA2,angleB2)
+                                                    angle_cong.append(angleA3,angleB3)
+                                                    triangle_cong.append(triangleA,triangleB)
+                                                    
+                                                    
+
+        def check_goal_segment_congruence(segment1,segment2,segment_cong):
+            if not segment_cong.congrbox :
+                return
+            else:
+                for i in range(len(segment_cong.congrbox)):
+                    congruentsegmentlist = segment_cong.congrbox[i]
+                    flag1 = False
+                    flag2 = False
+                    for j in range(len(congruentsegmentlist)):
+                        segmentA = congruentsegmentlist[j]
+                        if segmentA is segment1:
+                            flag1 = True
+                        if segmentA is segment2:
+                            flag2 = True
+                            
+                    if flag1 and flag2:
+                        return "goal"
+                
+
+        pointD = Point(0,0,"点D")
+        pointA = Point(0,200,"点A")
+        pointB = Point(-50,0,"点B")
+        pointC = Point(50,0,"点C")
+
+        lineBC = Line([pointD,pointB,pointC],"直線BC")
+        lineAD = Line([pointA,pointD],"直線AD")
+        lineAB = Line([pointA,pointB],"直線AB")
+        lineAC = Line([pointA,pointC],"直線AC")
+        lineset = [lineBC,lineAD,lineAB,lineAC]
+
+        segmentBD = Segment(pointB,pointD,"線分BD")
+        segmentDC = Segment(pointD,pointC,"線分DC")
+        segmentAB = Segment(pointA,pointB,"線分AB")
+        segmentAC = Segment(pointA,pointC,"線分AC")
+        segmentAD = Segment(pointA,pointD,"線分AD")
+
+        segment_cong = segment_congruence()
+        segment_cong.append(segmentBD,segmentDC)
+
+        angleADB = Angle(pointD,pointA,pointB,"角ADB")
+        angleADC = Angle(pointD,pointA,pointC,"角ADC")
+        angleABD = Angle(pointB,pointA,pointD,"角ABD")
+        angleBAD = Angle(pointA,pointB,pointD,"角BAD")
+        angleACD = Angle(pointC,pointA,pointD,"角ACD")
+        angleCAD = Angle(pointA,pointC,pointD,"角CAD")
+        angleset = [angleADB,angleADC,angleABD,angleBAD,angleACD,angleCAD]
+
+
+        angle_cong = angle_congruence()
+        angleADB.set_value(90)
+        angleADC.set_value(90)
+
+        right_angle= right_angle()
+
+        angleset_traffic_control(angle_cong, angleset, right_angle)
+
+       
+
+        triangleACD = Triangle(segmentAC,segmentAD,segmentDC,angleADC,angleACD,angleCAD,"三角形ACD")
+        triangleABD = Triangle(segmentAB,segmentAD,segmentBD,angleADB,angleABD,angleBAD,"三角形ABD")
+        triangleset = [triangleACD,triangleABD]
+        triangle_cong = triangle_congruence()
+        
+        parallel_lines = lines_are_parallel()
+
+        
+        
+        def process_card_logic(card_id):
+            """
+            カードがドロップされたときのゲームロジックをここに記述します。
+            """
+            # サンプルとしてカードIDに応じたメッセージを返す
+            if card_id == "card_1":
+                vertical_angle_is_congruent(angleset,angle_cong,lineset)
+                js.addLog(f"  対頂角は等しいことを用いた" , "text-slate-300")
+                for i in range(len(angle_cong.congrbox)):
+                    string0 = angle_cong.dialogue(i)
+                    js.addLog(string0, "text-slate-300")
+            elif card_id == "card_2":
+                message = triangle_is_congruent_two_segments_and_one_angle_auto(triangleset,angle_cong,segment_cong,triangle_cong,angleset)
+                js.addLog(f"二辺とその間の角が等しいなら三角形合同" , "text-slate-300")
+                if message != "":
+                    js.addLog(message,"text-slate-300")
+                if not triangle_cong.congrbox :
+                    pass
+                else:
+                    for i in range(len(triangle_cong.congrbox)):
+                        string0 = triangle_cong.dialogue(i)
+                        js.addLog(string0,"text-slate-300")
+                        
+                    
+                
+            elif card_id == "card_3":
+                triangle_is_congruent_three_segments_auto(triangleset,angle_cong,segment_cong,triangle_cong,angleset)
+                js.addLog(f"三辺が等しいなら三角形合同","text-slate-300")
+                if not triangle_cong.congrbox:
+                    pass
+                else:
+                    for i in range(len(triangle_cong.congrbox)):
+                        string0 = triangle_cong.dialogue(i)
+                        js.addLog(string0,"text-slate-300")
+                        
+            elif card_id == "card_4":
+                alternate_angle_are_congruent_then_two_lines_are_parallel(angleset,lineset,angle_cong,parallel_lines)
+                correspoinding_angle_are_congruent_then_two_lines_are_parallel(angleset,lineset,angle_cong,parallel_lines)
+                js.addLog(f"錯角や同位角が等しいなら平行","text-slate-300")
+                if not parallel_lines.palbox:
+                    pass
+                else:
+                    for i in range(len(parallel_lines.palbox)):
+                        string0 = parallel_lines.dialogue(i)
+                        js.addLog(string0,"text-slate-300")
+            elif card_id == "card_5":
+                parallel_angle_is_congruent(angleset,angle_cong,lineset,parallel_lines)
+                js.addLog(f"  平行線の錯角と同位角の定理を用いた", "text-slate-300")
+                if not angle_cong.congrbox:
+                    pass
+                else:
+                    for i in range(len(angle_cong.congrbox)):
+                        string0 = angle_cong.dialogue(i)
+                        js.addLog(string0, "text-slate-300")
+            elif card_id == "card_6":
+                triangle_is_congruent_oneline_twoangles_auto(triangleset,angle_cong,segment_cong,triangle_cong,angleset)
+                js.addLog(f"  一辺とその両端の角が等しい三角形は合同!!", "text-slate-300")
+                for i in range(len(triangle_cong.congrbox)):
+                    string0 = triangle_cong.dialogue(i)
+                    js.addLog(string0, "text-slate-300")
+            else:
+                return f"未知のカード ({card_id}) が使用された。"
+                
+            if check_goal_segment_congruence(segmentAB,segmentAC,segment_cong) == "goal":
+                js.addLog(f"線分ABと線分ACは合同.QED 証明完了　\n ゲーム終了　🎉")
+
+        # Python関数をJSから呼び出せるように登録
+        js.pythonProcessCard = create_proxy(process_card_logic)
+    </script>
+
+    <!-- UI制御 & 落書き機能のJavaScript -->
+    <script>
+        // --- 1. お絵描き (落書き) 機能のスクリプト ---
+        const canvas = document.getElementById('draw-canvas');
+        const ctx = canvas.getContext('2d');
+        let isDrawing = false;
+        let currentTool = 'pen'; // 'pen' or 'eraser'
+
+        // キャンバスの解像度を実際の表示サイズに合わせる
+        function resizeCanvas() {
+            const rect = canvas.getBoundingClientRect();
+            canvas.width = rect.width;
+            canvas.height = rect.height;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        window.addEventListener('load', resizeCanvas);
+
+        function setTool(tool) {
+            currentTool = tool;
+            document.getElementById('btn-pen').className = tool === 'pen' ? 'px-2.5 py-1 text-xs bg-amber-600 rounded text-white font-bold transition' : 'px-2.5 py-1 text-xs bg-slate-700 hover:bg-slate-600 rounded text-white transition';
+            document.getElementById('btn-eraser').className = tool === 'eraser' ? 'px-2.5 py-1 text-xs bg-amber-600 rounded text-white font-bold transition' : 'px-2.5 py-1 text-xs bg-slate-700 hover:bg-slate-600 rounded text-white transition';
+        }
+
+        function clearCanvas() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+
+        // マウス・タッチ座標の取得
+        function getCoordinates(e) {
+            const rect = canvas.getBoundingClientRect();
+            let clientX = e.clientX;
+            let clientY = e.clientY;
+            if (e.touches && e.touches.length > 0) {
+                clientX = e.touches[0].clientX;
+                clientY = e.touches[0].clientY;
+            }
+            return {
+                x: clientX - rect.left,
+                y: clientY - rect.top
+            };
+        }
+
+        function startDrawing(e) {
+            isDrawing = true;
+            const pos = getCoordinates(e);
+            ctx.beginPath();
+            ctx.moveTo(pos.x, pos.y);
+        }
+
+        function draw(e) {
+            if (!isDrawing) return;
+            // ドラッグ＆ドロップと競合しないよう、キャンバス上での描画時はイベント伝播を止める
+            e.preventDefault(); 
+            const pos = getCoordinates(e);
+
+            if (currentTool === 'pen') {
+                ctx.strokeStyle = '#ef4444'; // ペンの色（赤色）
+                ctx.lineWidth = 3;           // 線の太さ
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+                ctx.globalCompositeOperation = 'source-over';
+            } else {
+                // 消しゴムモード
+                ctx.lineWidth = 20;
+                ctx.globalCompositeOperation = 'destination-out';
+            }
+
+            ctx.lineTo(pos.x, pos.y);
+            ctx.stroke();
+        }
+
+        function stopDrawing() {
+            isDrawing = false;
+        }
+
+        // イベントリスナー登録（マウス＆タッチ対応）
+        canvas.addEventListener('mousedown', startDrawing);
+        canvas.addEventListener('mousemove', draw);
+        canvas.addEventListener('mouseup', stopDrawing);
+        canvas.addEventListener('mouseleave', stopDrawing);
+
+        canvas.addEventListener('touchstart', startDrawing, { passive: false });
+        canvas.addEventListener('touchmove', draw, { passive: false });
+        canvas.addEventListener('touchend', stopDrawing);
+
+
+        // --- 2. カードゲーム & ドラッグ＆ドロップ機能のスクリプト ---
+        const handData = [
+            {"id": "card_1", "name": "対頂角は等しい", "cost": 1, "type": "proof", "val": 20, "desc": "対頂角は等しい", "icon": "⚔️", "color": "from-emerald-600 to-teal-600"},
+            {"id": "card_2", "name": "二辺挟角→合同", "cost": 2, "type": "attack", "val": 35, "desc": "二辺と間の角合同→⊿合同", "icon": "🔥", "color": "from-orange-600 to-red-600"},
+            {"id": "card_3", "name": "三辺合同→合同", "cost": 1, "type": "heal", "val": 25, "desc": "三辺が合同なら三角形合同", "icon": "🔥", "color": "from-orange-600 to-red-600"},
+            {"id": "card_4", "name": "錯角同位角合同→平行", "cost": 3, "type": "attack", "val": 50, "desc": "錯角や同位角が合同なら平行", "icon": "💧", "color": "from-blue-600 to-red-600"},
+            {"id": "card_5", "name": "平行→錯角同位角合同", "cost": 3, "type": "parallel_angle_is_congruent", "val": 50, "desc": "平行なら錯角や同位角合同", "icon": "💧", "color": "from-blue-600 to-red-600"},
+            {"id": "card_6", "name": "一辺両端角→合同", "cost": 3, "type": "triangle_is_congruent_oneline_twoangles", "val": 50, "desc": "一辺と両端角→三角形合同", "icon": "🔥", "color": "from-orange-600 to-red-600"}
+        ];
+
+        function renderHand() {
+            const container = document.getElementById("hand-container");
+            container.innerHTML = "";
+            handData.forEach(card => {
+                const cardEl = document.createElement("div");
+                cardEl.className = `flex-shrink-0 w-36 bg-gradient-to-br ${card.color} rounded-xl p-3 cursor-grab shadow-md hover:scale-105 transition-transform flex flex-col justify-between border border-white/20`;
+                cardEl.draggable = true;
+                cardEl.id = card.id;
+
+                cardEl.innerHTML = `
+                    <div class="flex justify-between items-start">
+                        <span class="text-xs font-bold bg-black/30 px-1.5 py-0.5 rounded text-white">Cost ${card.cost}</span>
+                        <span class="text-lg">${card.icon}</span>
+                    </div>
+                    <div class="my-2">
+                        <div class="text-xs font-bold text-white truncate">${card.name}</div>
+                        <div class="text-[10px] text-white/80 leading-tight mt-1">${card.desc}</div>
+                    </div>
+                    <div class="text-[9px] text-right text-white/60">スライドして使用</div>
+                `;
+
+                cardEl.addEventListener("dragstart", (e) => {
+                    e.dataTransfer.setData("text/plain", card.id);
+                    window.draggedCardId = card.id;
+                });
+
+                container.appendChild(cardEl);
+            });
+        }
+
+        const dropZone = document.getElementById("drop-zone");
+        dropZone.addEventListener("dragover", (e) => {
+            e.preventDefault();
+            dropZone.classList.add("border-amber-400", "bg-slate-700/50");
+        });
+
+        dropZone.addEventListener("dragleave", (e) => {
+            dropZone.classList.remove("border-amber-400", "bg-slate-700/50");
+        });
+
+        dropZone.addEventListener("drop", async (e) => {
+            e.preventDefault();
+            dropZone.classList.remove("border-amber-400", "bg-slate-700/50");
+
+            let cardId = window.draggedCardId || e.dataTransfer.getData("text/plain");
+            if (!cardId) return;
+
+            // Pythonのロジック関数を呼び出し
+            if (window.pythonProcessCard) {
+                try {
+                    let resultMsg = await window.pythonProcessCard(cardId);
+                    //addLog(resultMsg);
+                } catch (err) {
+                    console.error(err);
+                    addLog("エラーが発生しました: " + err);
+                }
+            }
+        });
+
+        function addLog(message) {
+            const logContainer = document.getElementById("log-container");
+            const logItem = document.createElement("div");
+            logItem.className = "p-2 bg-slate-900 rounded border-l-2 border-amber-500 animate-fadeIn";
+            logItem.innerText = message;
+            logContainer.appendChild(logItem);
+            logContainer.scrollTop = logContainer.scrollHeight;
+        }
+
+        // 初期描画
+        window.addEventListener("DOMContentLoaded", () => {
+            renderHand();
+        });
+    </script>
+</body>
+</html>
